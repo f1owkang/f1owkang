@@ -1,4 +1,4 @@
-### Hi 👋 F1owKang here | 你好，我是 F1owKang
+### Hi 👋 f1ow here | 你好，我是 f1ow
 
 - 👩‍💻 Software engineer? Perhaps. / 软件工程师？？？
 - 🎶 Music motivates me. / 旋律即动力。
