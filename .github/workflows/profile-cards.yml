@@ -104,13 +104,23 @@ jobs:
           set -euo pipefail
           tmp="$(mktemp)"
           url="https://skillicons.dev/icons?i=py,go,cs,fastapi,postgres,pytorch,opencv,docker,linux,git,githubactions,raspberrypi"
-          if curl -fsSL --retry 3 --retry-delay 5 --max-time 30 "$url" -o "$tmp" && grep -q "<svg" "$tmp"; then
-            mv "$tmp" assets/tech-stack.svg
-            echo "tech-stack.svg refreshed"
-          else
+          if ! curl -fsSL --retry 3 --retry-delay 5 --max-time 30 "$url" -o "$tmp" || ! grep -q "<svg" "$tmp"; then
             echo "::warning::skillicons.dev 不可用，保留已提交的 tech-stack.svg"
             rm -f "$tmp"
+            exit 0
           fi
+
+          # 只有内容真的变了才替换文件：比较时去掉所有空白字符，
+          # 服务端换行/缩进抖动不会变成一次提交。
+          norm() { tr -d '[:space:]' < "$1" | sha256sum | cut -d' ' -f1; }
+          if [ "$(norm "$tmp")" = "$(norm assets/tech-stack.svg)" ]; then
+            echo "tech-stack.svg 内容未变化，跳过"
+            rm -f "$tmp"
+            exit 0
+          fi
+
+          mv "$tmp" assets/tech-stack.svg
+          echo "tech-stack.svg 已更新"
 
       # 兜底：即使上游写出错误卡片，也绝不能用它覆盖好卡片。
       - name: Publish valid cards
