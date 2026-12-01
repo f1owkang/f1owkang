@@ -1,13 +1,11 @@
 name: Update profile cards
 
-# 以前 README 直接引用第三方服务实时生成的图片：
-#   - github-readme-stats.vercel.app（经常 503 / 限流）
-#   - skillicons.dev
-# 服务一挂，介绍页就是一堆破图。
+# 卡片由 Actions 在 runner 里渲染成静态 SVG 提交回 assets/，README 只引用仓库内文件，
+# 页面永远不会因为第三方服务挂掉而出现破图。
 #
-# 现在由这个工作流在 Actions runner 里把卡片渲染成静态 SVG，提交回仓库的 assets/，
-# README 只引用仓库内的文件。第三方服务出问题最多是数据停止更新，
-# 页面上的图片永远不会 404 / 503。
+# 零个人 token：渲染器只需要 GitHub 自动提供的 GITHUB_TOKEN 就能拿到
+# 提交数 / 仓库数 / 语言分布 / 提交时段这些公开数据。
+# （github-readme-stats 那条路线读 contributions 必须用户级 PAT，所以放弃了。）
 
 on:
   schedule:
@@ -28,86 +26,43 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    # token 只注入到真正需要它的步骤里，checkout 等其余步骤看不到它。
-    #
-    # 必须用「用户」token：GITHUB_TOKEN 是仓库安装 token，读不到用户级贡献，
-    # 渲染 stats 卡片会报 "Resource not accessible by integration"，
-    # 而渲染器不会失败退出，而是写出一张 700 字节左右的错误卡片。
-    #
-    # 最小权限（Settings -> Secrets and variables -> Actions -> PROFILE_STATS_TOKEN）：
-    #   classic PAT，只勾 read:user + public_repo，并设一个过期时间。
-    #   这两项只覆盖公开仓库；不要勾 repo —— 那是"账号能访问的所有仓库的读写权限"，
-    #   一旦泄漏，私有仓库全部可读可改。代价：卡片不统计私有仓库的提交。
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      # 渲染前先用一次最小 GraphQL 查询验证 token：能读到用户的 contributions
-      # 才算可用。不可用就明确报错并退出，绝不进入「渲染出错误卡片再保留」的路径。
-      - name: Validate token
-        id: token
+      # 固定到 v0.13.0 的 commit SHA，避免上游分支被改动后在这个 job 里拿到 contents:write。
+      - name: Render summary cards
+        uses: vn7n24fzkq/github-profile-summary-cards@7022eb6bd48de38b092f54110a8ff8185f2ac4a1 # v0.13.0
         env:
-          STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          USERNAME: ${{ github.repository_owner }}
+          THEME: transparent
+          TIME_ZONE: Asia/Shanghai
+          AUTO_PUSH: false
+
+      # 只发布用得上的两张图，写之前先校验，坏卡片绝不覆盖好卡片。
+      - name: Publish cards
         run: |
           set -euo pipefail
-          if [ -z "${STATS_TOKEN}" ]; then
-            echo "::warning::PROFILE_STATS_TOKEN 未配置，本次跳过卡片渲染，仓库里已有的卡片继续使用。"
-            echo "usable=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          body=$(jq -n --arg q "query{user(login:\"${GITHUB_REPOSITORY_OWNER}\"){login contributionsCollection{totalCommitContributions}}}" '{query: $q}')
-
-          response=$(curl -sS --max-time 30 -X POST \
-            -H "Authorization: Bearer ${STATS_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            -d "$body" \
-            https://api.github.com/graphql || true)
-
-          if [ -z "$response" ]; then
-            echo "::error::PROFILE_STATS_TOKEN 校验失败：GraphQL API 无响应。"
-            exit 1
-          fi
-
-          login=$(printf '%s' "$response" | jq -r '.data.user.login // empty' 2>/dev/null || true)
-          if [ "$login" != "${GITHUB_REPOSITORY_OWNER}" ]; then
-            message=$(printf '%s' "$response" | jq -r '.errors[0].message // empty' 2>/dev/null || true)
-            echo "::error::PROFILE_STATS_TOKEN 读不到 ${GITHUB_REPOSITORY_OWNER} 的贡献数据（${message:-token invalid or expired}）。需要 classic PAT，scope 勾 read:user + public_repo；不要勾 repo（授出全部仓库读写权限）。"
-            exit 1
-          fi
-
-          echo "PROFILE_STATS_TOKEN 校验通过（login=${login}）"
-          echo "usable=true" >> "$GITHUB_OUTPUT"
-
-      # 渲染器是 github-readme-stats 的 Go 实现，在 runner 本地执行，不经过任何在线服务。
-      # 参数与之前 README 里的 URL 完全一致，版面不变。
-      - name: Render stats card
-        if: steps.token.outputs.usable == 'true'
-        continue-on-error: true
-        # 固定到 commit SHA（v1.3.1），不让上游改 tag 后无声拿到这个 secret。
-        uses: soulteary/github-readme-stats-action@f0a641eee0e4e094c9016c1c03f93ed4f98a0fe1
-        env:
-          STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
-        with:
-          card: stats
-          # 不传 count_private：token 只有公开权限，传了也只是误导
-          options: "username=${{ github.repository_owner }}&theme=transparent&show_icons=true&include_all_commits=true&hide_border=true&role=OWNER"
-          path: .cards/github-stats.svg
-          token: ${{ env.STATS_TOKEN }}
-
-      - name: Render top languages card
-        if: steps.token.outputs.usable == 'true'
-        continue-on-error: true
-        uses: soulteary/github-readme-stats-action@f0a641eee0e4e094c9016c1c03f93ed4f98a0fe1
-        env:
-          STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
-        with:
-          card: top-langs
-          # role 只取 OWNER：ORGANIZATION_MEMBER 需要 read:org，最小权限下没有
-          options: "username=${{ github.repository_owner }}&layout=compact&langs_count=8&theme=transparent&hide_border=true&role=OWNER"
-          path: .cards/top-langs.svg
-          token: ${{ env.STATS_TOKEN }}
+          src="profile-summary-card-output/transparent"
+          mkdir -p assets
+          publish() {
+            from="$1"; to="$2"
+            if [ ! -s "$from" ]; then
+              echo "::warning::$from 缺失，保留 $to"; return 0
+            fi
+            if ! grep -q "<svg" "$from"; then
+              echo "::warning::$from 不是 SVG，保留 $to"; return 0
+            fi
+            if cmp -s "$from" "$to"; then
+              echo "$to 未变化"; return 0
+            fi
+            cp "$from" "$to"
+            echo "published $to"
+          }
+          publish "$src/2-most-commit-language.svg" assets/languages-by-commit.svg
+          publish "$src/4-productive-time.svg" assets/productive-time.svg
 
       # 技术栈图标是静态资源，正常不会变；抓不到就保留仓库里已有的版本。
       - name: Refresh tech stack icons
@@ -133,28 +88,6 @@ jobs:
 
           mv "$tmp" assets/tech-stack.svg
           echo "tech-stack.svg 已更新"
-
-      # 兜底：即使上游写出错误卡片，也绝不能用它覆盖好卡片。
-      - name: Publish valid cards
-        run: |
-          set -euo pipefail
-          mkdir -p assets
-          publish() {
-            src="$1"; dst="$2"
-            if [ ! -s "$src" ]; then
-              echo "::warning::$src 缺失，保留 $dst"; return 0
-            fi
-            if grep -qi "Something went wrong" "$src"; then
-              echo "::warning::$src 是错误卡片，保留 $dst"; return 0
-            fi
-            if ! grep -q "<svg" "$src"; then
-              echo "::warning::$src 不是 SVG，保留 $dst"; return 0
-            fi
-            cp "$src" "$dst"
-            echo "published $dst"
-          }
-          publish .cards/github-stats.svg assets/github-stats.svg
-          publish .cards/top-langs.svg assets/top-langs.svg
 
       # 内容没变化就不提交，避免每天一条空 commit。
       - name: Commit changes
