@@ -30,23 +30,42 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      # 亮色主题。渲染器每次启动会清空 profile-summary-card-output/，
+      # 所以每次渲染完先复制到 .cards/ 暂存，再跑另一种主题。
       # 固定到 v0.13.0 的 commit SHA，避免上游分支被改动后在这个 job 里拿到 contents:write。
-      - name: Render summary cards
+      - name: Render light cards
         uses: vn7n24fzkq/github-profile-summary-cards@7022eb6bd48de38b092f54110a8ff8185f2ac4a1 # v0.13.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
           USERNAME: ${{ github.repository_owner }}
-          THEME: transparent
+          THEME: github
           TIME_ZONE: Asia/Shanghai
           AUTO_PUSH: false
 
-      # 只发布用得上的两张图，写之前先校验，坏卡片绝不覆盖好卡片。
+      - name: Stash light cards
+        run: |
+          set -euo pipefail
+          mkdir -p .cards/light
+          cp profile-summary-card-output/github/*.svg .cards/light/
+
+      - name: Render dark cards
+        uses: vn7n24fzkq/github-profile-summary-cards@7022eb6bd48de38b092f54110a8ff8185f2ac4a1 # v0.13.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          USERNAME: ${{ github.repository_owner }}
+          THEME: github_dark
+          TIME_ZONE: Asia/Shanghai
+          AUTO_PUSH: false
+
+      # 只发布用得上的两张图（亮/暗各一份），写之前先校验，坏卡片绝不覆盖好卡片。
       - name: Publish cards
         run: |
           set -euo pipefail
-          src="profile-summary-card-output/transparent"
-          mkdir -p assets
+          mkdir -p .cards/dark assets
+          cp profile-summary-card-output/github_dark/*.svg .cards/dark/
+
           publish() {
             from="$1"; to="$2"
             if [ ! -s "$from" ]; then
@@ -61,8 +80,11 @@ jobs:
             cp "$from" "$to"
             echo "published $to"
           }
-          publish "$src/2-most-commit-language.svg" assets/languages-by-commit.svg
-          publish "$src/4-productive-time.svg" assets/productive-time.svg
+
+          publish .cards/light/2-most-commit-language.svg assets/languages-by-commit-light.svg
+          publish .cards/dark/2-most-commit-language.svg  assets/languages-by-commit-dark.svg
+          publish .cards/light/4-productive-time.svg      assets/productive-time-light.svg
+          publish .cards/dark/4-productive-time.svg       assets/productive-time-dark.svg
 
       # 技术栈图标是静态资源，正常不会变；抓不到就保留仓库里已有的版本。
       - name: Refresh tech stack icons
