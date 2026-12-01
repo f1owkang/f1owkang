@@ -28,13 +28,16 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    env:
-      # 必须用「用户」token。GITHUB_TOKEN 是仓库安装 token，读不到用户级贡献 / 私有仓库，
-      # 渲染 stats 卡片会报 "Resource not accessible by integration"，
-      # 而渲染器不会失败退出，而是写出一张 700 字节左右的错误卡片。
-      # 在 Settings -> Secrets and variables -> Actions 里添加 PROFILE_STATS_TOKEN：
-      #   classic PAT，scope 勾 repo + read:user（只要公开数据则用 public_repo + read:user）
-      STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
+    # token 只注入到真正需要它的步骤里，checkout 等其余步骤看不到它。
+    #
+    # 必须用「用户」token：GITHUB_TOKEN 是仓库安装 token，读不到用户级贡献，
+    # 渲染 stats 卡片会报 "Resource not accessible by integration"，
+    # 而渲染器不会失败退出，而是写出一张 700 字节左右的错误卡片。
+    #
+    # 最小权限（Settings -> Secrets and variables -> Actions -> PROFILE_STATS_TOKEN）：
+    #   classic PAT，只勾 read:user + public_repo，并设一个过期时间。
+    #   这两项只覆盖公开仓库；不要勾 repo —— 那是"账号能访问的所有仓库的读写权限"，
+    #   一旦泄漏，私有仓库全部可读可改。代价：卡片不统计私有仓库的提交。
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -43,6 +46,8 @@ jobs:
       # 才算可用。不可用就明确报错并退出，绝不进入「渲染出错误卡片再保留」的路径。
       - name: Validate token
         id: token
+        env:
+          STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "${STATS_TOKEN}" ]; then
@@ -68,7 +73,7 @@ jobs:
           login=$(printf '%s' "$response" | jq -r '.data.user.login // empty' 2>/dev/null || true)
           if [ "$login" != "${GITHUB_REPOSITORY_OWNER}" ]; then
             message=$(printf '%s' "$response" | jq -r '.errors[0].message // empty' 2>/dev/null || true)
-            echo "::error::PROFILE_STATS_TOKEN 读不到 ${GITHUB_REPOSITORY_OWNER} 的贡献数据（${message:-token invalid or expired}）。需要 classic PAT，scope 含 read:user；要统计私有仓库贡献再勾 repo。"
+            echo "::error::PROFILE_STATS_TOKEN 读不到 ${GITHUB_REPOSITORY_OWNER} 的贡献数据（${message:-token invalid or expired}）。需要 classic PAT，scope 勾 read:user + public_repo；不要勾 repo（授出全部仓库读写权限）。"
             exit 1
           fi
 
@@ -80,20 +85,27 @@ jobs:
       - name: Render stats card
         if: steps.token.outputs.usable == 'true'
         continue-on-error: true
-        uses: soulteary/github-readme-stats-action@v1
+        # 固定到 commit SHA（v1.3.1），不让上游改 tag 后无声拿到这个 secret。
+        uses: soulteary/github-readme-stats-action@f0a641eee0e4e094c9016c1c03f93ed4f98a0fe1
+        env:
+          STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
         with:
           card: stats
-          options: "username=${{ github.repository_owner }}&count_private=true&theme=transparent&show_icons=true&include_all_commits=true&hide_border=true&role=OWNER,ORGANIZATION_MEMBER,COLLABORATOR"
+          # 不传 count_private：token 只有公开权限，传了也只是误导
+          options: "username=${{ github.repository_owner }}&theme=transparent&show_icons=true&include_all_commits=true&hide_border=true&role=OWNER"
           path: .cards/github-stats.svg
           token: ${{ env.STATS_TOKEN }}
 
       - name: Render top languages card
         if: steps.token.outputs.usable == 'true'
         continue-on-error: true
-        uses: soulteary/github-readme-stats-action@v1
+        uses: soulteary/github-readme-stats-action@f0a641eee0e4e094c9016c1c03f93ed4f98a0fe1
+        env:
+          STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
         with:
           card: top-langs
-          options: "username=${{ github.repository_owner }}&layout=compact&langs_count=8&theme=transparent&hide_border=true&role=OWNER,ORGANIZATION_MEMBER"
+          # role 只取 OWNER：ORGANIZATION_MEMBER 需要 read:org，最小权限下没有
+          options: "username=${{ github.repository_owner }}&layout=compact&langs_count=8&theme=transparent&hide_border=true&role=OWNER"
           path: .cards/top-langs.svg
           token: ${{ env.STATS_TOKEN }}
 
