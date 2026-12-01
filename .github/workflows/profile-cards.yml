@@ -1,0 +1,149 @@
+name: Update profile cards
+
+# 以前 README 直接引用第三方服务实时生成的图片：
+#   - github-readme-stats.vercel.app（经常 503 / 限流）
+#   - skillicons.dev
+# 服务一挂，介绍页就是一堆破图。
+#
+# 现在由这个工作流在 Actions runner 里把卡片渲染成静态 SVG，提交回仓库的 assets/，
+# README 只引用仓库内的文件。第三方服务出问题最多是数据停止更新，
+# 页面上的图片永远不会 404 / 503。
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # 每天 03:17 UTC = 北京时间 11:17
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/profile-cards.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-cards
+  cancel-in-progress: true
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    env:
+      # 必须用「用户」token。GITHUB_TOKEN 是仓库安装 token，读不到用户级贡献 / 私有仓库，
+      # 渲染 stats 卡片会报 "Resource not accessible by integration"，
+      # 而渲染器不会失败退出，而是写出一张 700 字节左右的错误卡片。
+      # 在 Settings -> Secrets and variables -> Actions 里添加 PROFILE_STATS_TOKEN：
+      #   classic PAT，scope 勾 repo + read:user（只要公开数据则用 public_repo + read:user）
+      STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # 渲染前先用一次最小 GraphQL 查询验证 token：能读到用户的 contributions
+      # 才算可用。不可用就明确报错并退出，绝不进入「渲染出错误卡片再保留」的路径。
+      - name: Validate token
+        id: token
+        run: |
+          set -euo pipefail
+          if [ -z "${STATS_TOKEN}" ]; then
+            echo "::warning::PROFILE_STATS_TOKEN 未配置，本次跳过卡片渲染，仓库里已有的卡片继续使用。"
+            echo "usable=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          body=$(jq -n --arg q "query{user(login:\"${GITHUB_REPOSITORY_OWNER}\"){login contributionsCollection{totalCommitContributions}}}" '{query: $q}')
+
+          response=$(curl -sS --max-time 30 -X POST \
+            -H "Authorization: Bearer ${STATS_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            -d "$body" \
+            https://api.github.com/graphql || true)
+
+          if [ -z "$response" ]; then
+            echo "::error::PROFILE_STATS_TOKEN 校验失败：GraphQL API 无响应。"
+            exit 1
+          fi
+
+          login=$(printf '%s' "$response" | jq -r '.data.user.login // empty' 2>/dev/null || true)
+          if [ "$login" != "${GITHUB_REPOSITORY_OWNER}" ]; then
+            message=$(printf '%s' "$response" | jq -r '.errors[0].message // empty' 2>/dev/null || true)
+            echo "::error::PROFILE_STATS_TOKEN 读不到 ${GITHUB_REPOSITORY_OWNER} 的贡献数据（${message:-token invalid or expired}）。需要 classic PAT，scope 含 read:user；要统计私有仓库贡献再勾 repo。"
+            exit 1
+          fi
+
+          echo "PROFILE_STATS_TOKEN 校验通过（login=${login}）"
+          echo "usable=true" >> "$GITHUB_OUTPUT"
+
+      # 渲染器是 github-readme-stats 的 Go 实现，在 runner 本地执行，不经过任何在线服务。
+      # 参数与之前 README 里的 URL 完全一致，版面不变。
+      - name: Render stats card
+        if: steps.token.outputs.usable == 'true'
+        continue-on-error: true
+        uses: soulteary/github-readme-stats-action@v1
+        with:
+          card: stats
+          options: "username=${{ github.repository_owner }}&count_private=true&theme=transparent&show_icons=true&include_all_commits=true&hide_border=true&role=OWNER,ORGANIZATION_MEMBER,COLLABORATOR"
+          path: .cards/github-stats.svg
+          token: ${{ env.STATS_TOKEN }}
+
+      - name: Render top languages card
+        if: steps.token.outputs.usable == 'true'
+        continue-on-error: true
+        uses: soulteary/github-readme-stats-action@v1
+        with:
+          card: top-langs
+          options: "username=${{ github.repository_owner }}&layout=compact&langs_count=8&theme=transparent&hide_border=true&role=OWNER,ORGANIZATION_MEMBER"
+          path: .cards/top-langs.svg
+          token: ${{ env.STATS_TOKEN }}
+
+      # 技术栈图标是静态资源，正常不会变；抓不到就保留仓库里已有的版本。
+      - name: Refresh tech stack icons
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp)"
+          url="https://skillicons.dev/icons?i=py,go,cs,fastapi,postgres,pytorch,opencv,docker,linux,git,githubactions,raspberrypi"
+          if curl -fsSL --retry 3 --retry-delay 5 --max-time 30 "$url" -o "$tmp" && grep -q "<svg" "$tmp"; then
+            mv "$tmp" assets/tech-stack.svg
+            echo "tech-stack.svg refreshed"
+          else
+            echo "::warning::skillicons.dev 不可用，保留已提交的 tech-stack.svg"
+            rm -f "$tmp"
+          fi
+
+      # 兜底：即使上游写出错误卡片，也绝不能用它覆盖好卡片。
+      - name: Publish valid cards
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          publish() {
+            src="$1"; dst="$2"
+            if [ ! -s "$src" ]; then
+              echo "::warning::$src 缺失，保留 $dst"; return 0
+            fi
+            if grep -qi "Something went wrong" "$src"; then
+              echo "::warning::$src 是错误卡片，保留 $dst"; return 0
+            fi
+            if ! grep -q "<svg" "$src"; then
+              echo "::warning::$src 不是 SVG，保留 $dst"; return 0
+            fi
+            cp "$src" "$dst"
+            echo "published $dst"
+          }
+          publish .cards/github-stats.svg assets/github-stats.svg
+          publish .cards/top-langs.svg assets/top-langs.svg
+
+      # 内容没变化就不提交，避免每天一条空 commit。
+      - name: Commit changes
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A assets
+          if git diff --cached --quiet; then
+            echo "cards unchanged, nothing to commit"
+            exit 0
+          fi
+          git commit -m "chore: refresh profile cards"
+          git push
