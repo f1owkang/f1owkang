@@ -1,16 +1,21 @@
-### Hi 👋 f1ow here | 你好，我是 f1ow
+<h1 align="center">Hi 👋 f1ow here</h1>
 
-- 👩‍💻 Software engineer? Perhaps. / 软件工程师？？？
-- 🎶 Music motivates me. / 旋律即动力。
-- 💕 Open source enthusiast. / 开源爱好者。
-- 🤖 Trying out vibe coding with AI. / 在尝试 AI 编程。
-- 🐹 Learning Go. / 正在学 Go。
+- 👩‍💻 Software engineer.
+- 🎶 Music motivates me.
+- 💕 Open-source enthusiast.
+- 🤖 Exploring vibe coding with AI.
+- 🐹 Learning Go.
 
-![skills](https://skillicons.dev/icons?i=bash,docker,git,github,go,linux,md,ps,py,raspberrypi,vscode,fastapi,pytorch,vim)
+<p align="center">
+  <img src="https://skillicons.dev/icons?i=py,go,cs,fastapi,postgres,pytorch,opencv,docker,linux,git,githubactions,raspberrypi" alt="Tech Stack" />
+</p>
 
-<a href="https://github.com/f1owkang/f1owkang">
-  <img height=185 align="center" src="https://github-readme-stats.vercel.app/api?username=f1owkang&count_private=true&theme=transparent&show_icons=true&include_all_commits=true&role=OWNER,ORGANIZATION_MEMBER,COLLABORATOR" />
-</a>
-<a href="https://github.com/f1owkang/f1owkang">
-  <img height=185 align="center" src="https://github-readme-stats.vercel.app/api/top-langs?username=f1owkang&layout=compact&langs_count=8&theme=transparent&role=OWNER,ORGANIZATION_MEMBER" />
-</a>
+<p align="center">
+  <a href="https://github.com/f1owkang/f1owkang">
+    <img height="165" src="https://github-readme-stats.vercel.app/api?username=f1owkang&count_private=true&theme=transparent&show_icons=true&include_all_commits=true&hide_border=true&role=OWNER,ORGANIZATION_MEMBER,COLLABORATOR" alt="GitHub Stats" />
+  </a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/f1owkang/f1owkang">
+    <img height="165" src="https://github-readme-stats.vercel.app/api/top-langs?username=f1owkang&layout=compact&langs_count=8&theme=transparent&hide_border=true&role=OWNER,ORGANIZATION_MEMBER" alt="Top Languages" />
+  </a>
+</p>
